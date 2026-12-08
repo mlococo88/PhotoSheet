@@ -44,7 +44,8 @@ Everything runs on your device. Photos are never uploaded anywhere.
 
 You can keep as many reports as you like. Tap **Reports** at the top to see
 them all, open one to change a caption or add photos, start a **New report**
-(your logo, footer and page setup carry over), or delete one. Everything saves
+(your logo, footer, "Prepared by" and page setup carry over from the report
+you made most recently, never from one someone else sent you), or delete one. Everything saves
 automatically as you go, and the report you had open last opens again next
 time.
 
@@ -61,7 +62,14 @@ sheet (Mail, Messages, AirDrop, Save to Files); on a computer it downloads a
 The other person opens PhotoSheet, taps **Reports → Import report file** (or
 drags the file onto the page), makes their changes or adds photos, and
 exports it back. When you import a report you already have, PhotoSheet asks
-whether to replace your copy or keep both.
+whether to replace your copy or keep both, shows the file's title and when it
+was saved, and warns when the title has changed (it may be a different job).
+A copy you keep alongside yours becomes a separate report, so the two never
+replace each other later. Reports opened from a file are marked "From a
+shared file" in the list.
+
+To start your own report, use **New report** rather than editing a copy of
+someone else's file: a copy still counts as their report.
 
 Edits aren't merged: if two people change the same report at the same time,
 the copy that's imported last wins. Pass the file back and forth rather than

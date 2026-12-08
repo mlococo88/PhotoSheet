@@ -404,7 +404,7 @@ const GRIDS = { // [cols, rows] for portrait / landscape
   1: { p: [1, 1], l: [1, 1] }, 2: { p: [1, 2], l: [2, 1] }, 3: { p: [1, 3], l: [3, 1] },
   4: { p: [2, 2], l: [2, 2] }, 6: { p: [2, 3], l: [3, 2] }, 8: { p: [2, 4], l: [4, 2] },
 };
-const APP_VERSION = '2026-10-22.5'; // bump on each release, so people can tell a stale cached page apart
+const APP_VERSION = '2026-12-08.1'; // bump on each release, so people can tell a stale cached page apart
 const MAX_EDGE = 2400;      // px; imported photos are scaled down to this long edge
 const JPEG_QUALITY = 0.88;
 const PT = 0.3528;          // mm per point
@@ -416,7 +416,7 @@ const DEFAULTS = {
   showDate: true, showFileName: false, logoId: null, logoW: 0, logoH: 0, logoScale: 70, includeIndex: false, theme: 'classic', accent: '#1f3a5f', pdfQuality: 'full',
 };
 
-let state = { id: null, shareId: null, settings: { ...DEFAULTS }, photos: [] }; // photos: {id, name, caption, taken, w, h}
+let state = { id: null, shareId: null, origin: undefined, settings: { ...DEFAULTS }, photos: [] }; // photos: {id, name, caption, taken, w, h}
 const blobs = new Map();  // id -> Blob
 const urls = new Map();   // id -> object URL
 
@@ -487,7 +487,7 @@ async function flushSave() {
   if (!state.id) return;
   await idb('meta', 'put', 'report:' + state.id, JSON.stringify(state));
   const list = await reportIndex();
-  const entry = { id: state.id, shareId: state.shareId, title: state.settings.title || 'Untitled', count: state.photos.length, updated: Date.now() };
+  const entry = { id: state.id, shareId: state.shareId, origin: state.origin, title: state.settings.title || 'Untitled', count: state.photos.length, updated: Date.now() };
   const i = list.findIndex((r) => r.id === state.id);
   if (i >= 0) list[i] = entry; else list.unshift(entry);
   await idb('meta', 'put', 'reports', list);
@@ -507,7 +507,7 @@ async function loadReport(id) {
     const saved = JSON.parse(raw);
     releaseBlobs();
     // shareId stays the same across exports and imports, so a report sent back can replace its original.
-    state = { id, shareId: saved.shareId || uid(), settings: { ...DEFAULTS, ...saved.settings }, photos: saved.photos || [] };
+    state = { id, shareId: saved.shareId || uid(), origin: saved.origin, settings: { ...DEFAULTS, ...saved.settings }, photos: saved.photos || [] };
     const ids = [...state.photos.flatMap(photoBlobIds), state.settings.logoId].filter(Boolean);
     for (const bid of ids) {
       const b = await idb('blobs', 'get', bid);
@@ -526,17 +526,35 @@ async function loadReport(id) {
 // Settings a new report carries over from the one open now (company details, not job details).
 const CARRY = ['pdfQuality', 'theme', 'accent', 'logoScale', 'includeIndex', 'footer', 'preparedBy', 'pageSize', 'orientation', 'perPage', 'showDate', 'showFileName'];
 
+// They come from the report you made and edited most recently, not from whichever one is
+// open, so opening a colleague's report file never puts their name, footer or logo in yours.
+async function carrySource() {
+  const mine = (await reportIndex()).filter((r) => r.origin === 'mine').sort((a, b) => b.updated - a.updated)[0];
+  if (mine && mine.id !== state.id) {
+    try {
+      const { settings } = JSON.parse(await idb('meta', 'get', 'report:' + mine.id));
+      return { settings, logo: settings.logoId ? await idb('blobs', 'get', settings.logoId) : null };
+    } catch { /* fall through to the open report */ }
+  }
+  if (mine || state.origin !== 'imported') {
+    return { settings: state.settings, logo: state.settings.logoId ? blobs.get(state.settings.logoId) : null };
+  }
+  return null; // only other people's reports: start from the defaults
+}
+
 async function createReport() {
-  const prev = state.settings;
+  const src = await carrySource();
   const settings = { ...DEFAULTS, date: today() };
-  for (const k of CARRY) settings[k] = prev[k];
-  if (prev.logoId && blobs.has(prev.logoId)) { // copy the logo so deleting one report never removes another's
-    const id = 'logo-' + uid();
-    await idb('blobs', 'put', id, blobs.get(prev.logoId));
-    Object.assign(settings, { logoId: id, logoW: prev.logoW, logoH: prev.logoH });
+  if (src) {
+    for (const k of CARRY) if (src.settings[k] !== undefined) settings[k] = src.settings[k];
+    if (src.logo) { // copy the logo so deleting one report never removes another's
+      const id = 'logo-' + uid();
+      await idb('blobs', 'put', id, src.logo);
+      Object.assign(settings, { logoId: id, logoW: src.settings.logoW, logoH: src.settings.logoH });
+    }
   }
   const id = uid();
-  await idb('meta', 'put', 'report:' + id, JSON.stringify({ id, shareId: uid(), settings, photos: [] }));
+  await idb('meta', 'put', 'report:' + id, JSON.stringify({ id, shareId: uid(), origin: 'mine', settings, photos: [] }));
   return id;
 }
 
@@ -571,6 +589,7 @@ async function load() {
   if (list.length && await loadReport(list[0].id)) return;
   state.id = uid(); // a fresh report; it is saved on the first change
   state.shareId = uid();
+  state.origin = 'mine';
   state.settings.date = today();
   await idb('meta', 'put', 'current', state.id);
 }
@@ -593,7 +612,7 @@ async function renderReports() {
     <li class="report${r.id === state.id ? ' current' : ''}" data-id="${r.id}">
       <div class="info" data-act="open">
         <div class="name">${esc(r.title || 'Untitled')}</div>
-        <div class="sub">${r.id === state.id ? 'Open now · ' : ''}${r.count} photo${r.count === 1 ? '' : 's'} · edited ${esc(ago(r.updated))}</div>
+        <div class="sub">${r.id === state.id ? 'Open now · ' : ''}${r.origin === 'imported' ? 'From a shared file · ' : ''}${r.count} photo${r.count === 1 ? '' : 's'} · edited ${esc(ago(r.updated))}</div>
       </div>
       ${r.id === state.id ? '' : '<button class="btn small" type="button" data-act="open">Open</button>'}
       <button class="btn small danger" type="button" data-act="delete">Delete</button>
@@ -623,7 +642,9 @@ $('#newReport').onclick = async () => {
   await switchTo(id);
   await flushSave();
   $('#reports').close();
-  toast('New report started. Your logo, footer and page setup were carried over.');
+  toast(state.settings.logoId || state.settings.preparedBy || state.settings.footer
+    ? 'New report started. Your logo, footer and page setup were carried over.'
+    : 'New report started.');
 };
 $('#reportList').addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
@@ -684,10 +705,17 @@ async function importReportFile(f) {
     toast('Opening report file…', 0);
     const data = JSON.parse(await f.text());
     if (data.app !== 'PhotoSheet' || !data.report) throw new Error('not a PhotoSheet file');
-    const shareId = data.report.shareId || uid();
-    const existing = (await reportIndex()).find((r) => r.shareId === shareId);
+    const fileTitle = (data.report.settings && data.report.settings.title) || 'Untitled';
+    const existing = data.report.shareId && (await reportIndex()).find((r) => r.shareId === data.report.shareId);
+    const saved = data.saved ? new Date(data.saved).toLocaleString() : 'an unknown date';
     const replace = existing && confirm(
-      `You already have "${existing.title}". Replace your copy with the version in this file?\n\nOK replaces it. Cancel keeps both.`);
+      `This file ("${fileTitle}", saved ${saved}) is a copy of your report "${existing.title}".`
+      + (fileTitle !== existing.title ? `\n\nThe titles differ, so it may now be a different job. If so, press Cancel.` : '')
+      + `\n\nOK replaces your report with the file's version. Cancel adds it as a separate report.`);
+    // A report kept alongside yours gets its own identity, so the two never replace each other later.
+    const shareId = replace ? data.report.shareId : (existing || !data.report.shareId ? uid() : data.report.shareId);
+    let origin = 'imported';
+    if (replace) { try { origin = JSON.parse(await idb('meta', 'get', 'report:' + existing.id)).origin; } catch { /* keep 'imported' */ } }
     // Images get new ids, so the imported report never shares blobs with another one.
     const remap = {};
     for (const [old, url] of Object.entries(data.images || {})) {
@@ -700,7 +728,7 @@ async function importReportFile(f) {
       .map((p) => ({ ...p, id: remap[p.id], markedId: remap[p.markedId] || undefined }));
     if (saveTimer) await flushSave();
     const id = uid();
-    await idb('meta', 'put', 'report:' + id, JSON.stringify({ id, shareId, settings, photos }));
+    await idb('meta', 'put', 'report:' + id, JSON.stringify({ id, shareId, origin, settings, photos }));
     if (replace) await deleteReport(existing.id);
     await switchTo(id);
     await flushSave();

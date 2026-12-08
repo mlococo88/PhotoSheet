@@ -2,7 +2,8 @@
 // Fails on any page error. Run with `npm test`.
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -229,6 +230,38 @@ try {
   await page.reload();
   await page.waitForFunction(() => document.querySelectorAll('#list .item').length === 3);
   check(await page.textContent('#currentName') === 'Site Visit', 'last open report reopens after reload');
+
+  // Sharing with a colleague: their details never leak into your reports.
+  check(await page.evaluate(async () => { const ids = (await reportIndex()).map((r) => r.shareId); return new Set(ids).size === ids.length; }),
+    'a report kept alongside yours gets its own identity');
+  await page.evaluate(async () => { Object.assign(state.settings, { preparedBy: 'Me', footer: 'My Co' }); await flushSave(); });
+  const original = JSON.parse(await readFile(reportFile, 'utf8'));
+  const writeReport = async (name, shareId, settings) => {
+    const f = path.join(os.tmpdir(), name);
+    await writeFile(f, JSON.stringify({ ...original, report: { ...original.report, shareId, settings: { ...original.report.settings, ...settings } } }));
+    return f;
+  };
+  await page.setInputFiles('#importInput', await writeReport('theirs.photosheet.json', 'colleague-1', { title: 'Their Job', preparedBy: 'Colleague', footer: 'Their Co' }));
+  await page.waitForFunction(() => document.querySelector('#currentName').textContent === 'Their Job');
+  await page.click('#reportsBtn');
+  await page.waitForSelector('#reports[open]');
+  check(await page.locator('#reportList .report.current .sub', { hasText: 'From a shared file' }).count() === 1, 'imported report is labelled in the list');
+  await page.click('#newReport');
+  await page.waitForFunction(() => document.querySelectorAll('#list .item').length === 0 && !document.querySelector('#reports').open);
+  const carried = await page.evaluate(() => ({ preparedBy: state.settings.preparedBy, footer: state.settings.footer }));
+  check(carried.preparedBy === 'Me' && carried.footer === 'My Co', `new report takes your details, not the open colleague's (${JSON.stringify(carried)})`);
+
+  // A file that started as a copy of your report but now has another title warns before replacing.
+  const siteShareId = await page.evaluate(async () => (await reportIndex()).find((r) => r.title === 'Site Visit' && r.origin === 'mine').shareId);
+  const reportsBefore = await page.evaluate(async () => (await reportIndex()).length);
+  const warning = new Promise((resolve) => page.once('dialog', (d) => { resolve(d.message()); d.dismiss(); }));
+  await page.setInputFiles('#importInput', await writeReport('other.photosheet.json', siteShareId, { title: 'Other Job' }));
+  check((await warning).includes('titles differ'), 'replacing with a differently titled file warns');
+  await page.waitForFunction(() => document.querySelector('#currentName').textContent === 'Other Job');
+  check(await page.evaluate(async (id) => { const l = await reportIndex(); return l.some((r) => r.shareId === id && r.title === 'Site Visit'); }, siteShareId)
+    && await page.evaluate(async () => (await reportIndex()).length) === reportsBefore + 1, 'Cancel keeps your report and adds the file as another');
+  check(await page.evaluate(async () => { const ids = (await reportIndex()).map((r) => r.shareId); return new Set(ids).size === ids.length; }),
+    'kept copy does not share an identity with yours');
 
   page.once('dialog', (d) => d.accept());
   await page.click('#clearAll');
