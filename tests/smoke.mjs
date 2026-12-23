@@ -23,7 +23,6 @@ const server = serve();
 const address = (s) => `http://localhost:${s.address().port}/`;
 
 const errors = [];
-process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1'; // lets the test answer the service worker's requests too
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const settings = async (page, dlg, fn) => { // open a settings window, fill it in, close it
   await page.click(`[data-open=${dlg}]`);
