@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PhotoSheet</title>
 <meta name="theme-color" content="#1c2430">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
 <style>
   :root {
     --bg: #eef0f3; --panel: #ffffff; --ink: #1c2430; --muted: #5d6878; --line: #d6dae0;
@@ -17,6 +20,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; } /* wins over the display set on .btn and others */
   html, body { margin: 0; height: 100%; }
   body {
     background: var(--bg); color: var(--ink);
@@ -103,6 +107,9 @@
     width: 100%; resize: vertical; min-height: 44px; padding: 6px 8px;
     border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
   }
+  .item.section { grid-template-columns: 22px 1fr auto; align-items: center; background: var(--chip); border-left: 4px solid var(--accent); }
+  .item.section input { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-weight: 700; }
+  .item.section .meta { flex-wrap: nowrap; }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .incl { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; white-space: nowrap; }
   .incl input { width: 16px; height: 16px; accent-color: var(--accent); }
@@ -159,9 +166,10 @@
   #toast {
     position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 60;
     background: #1c2430; color: #fff; padding: 10px 16px; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.3);
-    max-width: calc(100vw - 32px); font-size: 14px; display: none;
+    width: max-content; max-width: calc(100vw - 32px); font-size: 14px; display: none;
   }
   #toast.show { display: block; }
+  #toast button { margin-left: 12px; padding: 4px 12px; border: 1px solid #8fb6ff; border-radius: 7px; background: none; color: #8fb6ff; font-weight: 700; cursor: pointer; }
 
   /* Reports dialog */
   .brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
@@ -200,6 +208,8 @@
   .dlg-head { border-bottom: 1px solid var(--line); }
   .dlg-head h2 { margin: 0 auto 0 0; font-size: 17px; }
   .dlg-foot { border-top: 1px solid var(--line); }
+  .dlg-foot .sub { color: var(--muted); font-size: 13px; }
+  .dlg-foot .sub.due { color: var(--danger); font-weight: 600; }
   .dlg-note { color: var(--muted); font-size: 13px; padding: 0 16px 14px; margin: 0; }
   #reportList { list-style: none; margin: 0; padding: 8px; display: flex; flex-direction: column; gap: 4px; max-height: 55vh; overflow: auto; }
   .report { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 9px; }
@@ -238,6 +248,7 @@
         <button class="btn small" type="button" id="sortName">Sort by name</button>
         <button class="btn small" type="button" id="sortDate">Sort by date taken</button>
         <label class="btn small" id="fixDates" title="Pick the original photo files again to read when each was taken">Fix dates…<input id="fixDatesInput" class="visually-hidden" type="file" accept="image/*,.heic,.heif" multiple></label>
+        <button class="btn small" type="button" id="addSection" title="Add a heading such as Level 1 or Roof. Photos below it belong to that section.">Add section</button>
         <button class="btn small danger" type="button" id="clearAll">Remove all</button>
       </div>
       <div class="empty" id="empty">
@@ -283,6 +294,13 @@
       <button class="btn primary" type="button" data-close>Done</button>
     </div>
     <div class="form dlg-body">
+      <label class="wide">Company preset
+        <select id="preset"></select>
+      </label>
+      <div class="wide logo-row">
+        <button class="btn small" type="button" id="presetSave">Save as preset…</button>
+        <button class="btn small danger" type="button" id="presetDelete">Delete preset</button>
+      </div>
       <label>Theme
         <select data-key="theme">
           <option value="classic">Classic</option>
@@ -385,8 +403,14 @@
       <button class="btn small" type="button" id="exportReport">Export report file</button>
       <label class="btn small">Import report file…<input id="importInput" class="visually-hidden" type="file" accept=".json,application/json"></label>
     </div>
-    <p class="dlg-note">Reports are saved in this browser on this device. To share one, export it and send the file to someone (email, Teams, Dropbox, AirDrop). They import it in PhotoSheet, make changes or add photos, and export it back to you. When you import a report you already have, you can replace your copy. The file includes the photos, so expect about 1 MB per photo.</p>
-    <p class="dlg-note">PhotoSheet version <strong id="appVersion"></strong>. If this is older than you expect, reload the page.</p>
+    <div class="dlg-foot">
+      <button class="btn small" type="button" id="backupAll">Back up all reports</button>
+      <label class="btn small">Restore backup…<input id="restoreInput" class="visually-hidden" type="file"></label>
+      <span class="sub" id="lastBackup"></span>
+    </div>
+    <p class="dlg-note">Reports are saved only in this browser on this device, so back them up now and then and keep the file somewhere safe. A backup holds every report, photo and company preset.</p>
+    <p class="dlg-note">To share one report, export it and send the file to someone (email, Teams, Dropbox, AirDrop). They import it in PhotoSheet, make changes or add photos, and export it back to you. When you import a report you already have, you can replace your copy. The file includes the photos, so expect about 1 MB per photo.</p>
+    <p class="dlg-note">PhotoSheet version <strong id="appVersion"></strong>. If this is older than you expect, reload the page. <span id="offlineState"></span></p>
   </dialog>
 
   <div id="dropOverlay">Drop photos or folders to add them</div>
@@ -404,7 +428,7 @@ const GRIDS = { // [cols, rows] for portrait / landscape
   1: { p: [1, 1], l: [1, 1] }, 2: { p: [1, 2], l: [2, 1] }, 3: { p: [1, 3], l: [3, 1] },
   4: { p: [2, 2], l: [2, 2] }, 6: { p: [2, 3], l: [3, 2] }, 8: { p: [2, 4], l: [4, 2] },
 };
-const APP_VERSION = '2026-12-08.1'; // bump on each release, so people can tell a stale cached page apart
+const APP_VERSION = '2026-12-23.1'; // bump on each release, so people can tell a stale cached page apart
 const MAX_EDGE = 2400;      // px; imported photos are scaled down to this long edge
 const JPEG_QUALITY = 0.88;
 const PT = 0.3528;          // mm per point
@@ -416,7 +440,7 @@ const DEFAULTS = {
   showDate: true, showFileName: false, logoId: null, logoW: 0, logoH: 0, logoScale: 70, includeIndex: false, theme: 'classic', accent: '#1f3a5f', pdfQuality: 'full',
 };
 
-let state = { id: null, shareId: null, origin: undefined, settings: { ...DEFAULTS }, photos: [] }; // photos: {id, name, caption, taken, w, h}
+let state = { id: null, shareId: null, origin: undefined, settings: { ...DEFAULTS }, photos: [] }; // photos: {id, name, caption, taken, w, h}, or {id, section} for a section heading
 const blobs = new Map();  // id -> Blob
 const urls = new Map();   // id -> object URL
 
@@ -431,7 +455,11 @@ function urlFor(id) {
 }
 // The image to show and print: the marked-up copy when there is one.
 const shownId = (p) => (p.markedId && blobs.has(p.markedId) ? p.markedId : p.id);
-const photoBlobIds = (p) => [p.id, p.markedId].filter(Boolean);
+const isSection = (p) => !!p && p.section !== undefined; // a heading in the photo list; the photos after it belong to it
+const photoBlobIds = (p) => (isSection(p) ? [] : [p.id, p.markedId].filter(Boolean));
+const reportBlobIds = (r) => [...(r.photos || []).flatMap(photoBlobIds), r.settings && r.settings.logoId].filter(Boolean);
+const countPhotos = (list) => list.filter((p) => !isSection(p)).length;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 function dropBlob(id) {
   if (urls.has(id)) URL.revokeObjectURL(urls.get(id));
   urls.delete(id); blobs.delete(id);
@@ -439,11 +467,32 @@ function dropBlob(id) {
 }
 
 let toastTimer;
-function toast(msg, ms = 2600) {
+function toast(msg, ms = 2600, undo) {
+  hideToast();
   const t = $('#toast');
   t.textContent = msg; t.classList.add('show');
+  if (undo) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = 'Undo'; b.onclick = undo;
+    t.append(b);
+  }
+  const expire = () => { if (t.contains(document.activeElement)) toastTimer = setTimeout(expire, 1000); else hideToast(); };
+  if (ms) toastTimer = setTimeout(expire, ms);
+}
+function hideToast() {
   clearTimeout(toastTimer);
-  if (ms) toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+  $('#toast').classList.remove('show');
+  emptyTrash();
+}
+
+// Images of removed photos are kept until the Undo message goes away. The list is stored too,
+// so if the page is closed first they are deleted the next time it opens.
+let trash = [];
+function setTrash(ids) { trash = ids; idb('meta', ids.length ? 'put' : 'delete', 'trash', ids); }
+function emptyTrash() {
+  if (!trash.length) return;
+  trash.forEach(dropBlob);
+  setTrash([]);
 }
 
 // ---------- Storage (IndexedDB; the app still works in memory if it is unavailable) ----------
@@ -469,8 +518,9 @@ async function idb(store, op, key, value) {
       const tx = db.transaction(store, op === 'get' ? 'readonly' : 'readwrite');
       const os = tx.objectStore(store);
       const req = op === 'get' ? os.get(key) : op === 'put' ? os.put(value, key) : op === 'clear' ? os.clear() : os.delete(key);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(undefined);
+      // A write counts once it is committed: running out of space only shows up then.
+      if (op === 'get') req.onsuccess = () => resolve(req.result); else tx.oncomplete = () => resolve(req.result);
+      req.onerror = tx.onabort = () => resolve(undefined);
     } catch { resolve(undefined); }
   });
 }
@@ -487,7 +537,7 @@ async function flushSave() {
   if (!state.id) return;
   await idb('meta', 'put', 'report:' + state.id, JSON.stringify(state));
   const list = await reportIndex();
-  const entry = { id: state.id, shareId: state.shareId, origin: state.origin, title: state.settings.title || 'Untitled', count: state.photos.length, updated: Date.now() };
+  const entry = { id: state.id, shareId: state.shareId, origin: state.origin, title: state.settings.title || 'Untitled', count: countPhotos(state.photos), updated: Date.now() };
   const i = list.findIndex((r) => r.id === state.id);
   if (i >= 0) list[i] = entry; else list.unshift(entry);
   await idb('meta', 'put', 'reports', list);
@@ -505,15 +555,15 @@ async function loadReport(id) {
   if (!raw) return false;
   try {
     const saved = JSON.parse(raw);
+    hideToast(); // Undo only works on the report it came from
     releaseBlobs();
     // shareId stays the same across exports and imports, so a report sent back can replace its original.
     state = { id, shareId: saved.shareId || uid(), origin: saved.origin, settings: { ...DEFAULTS, ...saved.settings }, photos: saved.photos || [] };
-    const ids = [...state.photos.flatMap(photoBlobIds), state.settings.logoId].filter(Boolean);
-    for (const bid of ids) {
+    for (const bid of reportBlobIds(state)) {
       const b = await idb('blobs', 'get', bid);
       if (b) blobs.set(bid, b);
     }
-    state.photos = state.photos.filter((p) => blobs.has(p.id));
+    state.photos = state.photos.filter((p) => isSection(p) || blobs.has(p.id));
     if (state.settings.logoId && !blobs.has(state.settings.logoId)) state.settings.logoId = null;
     if (state.settings.logoId && !state.settings.logoW) {
       [state.settings.logoW, state.settings.logoH] = dims(await decode(blobs.get(state.settings.logoId)));
@@ -524,7 +574,7 @@ async function loadReport(id) {
 }
 
 // Settings a new report carries over from the one open now (company details, not job details).
-const CARRY = ['pdfQuality', 'theme', 'accent', 'logoScale', 'includeIndex', 'footer', 'preparedBy', 'pageSize', 'orientation', 'perPage', 'showDate', 'showFileName'];
+const CARRY = ['preset', 'pdfQuality', 'theme', 'accent', 'logoScale', 'includeIndex', 'footer', 'preparedBy', 'pageSize', 'orientation', 'perPage', 'showDate', 'showFileName'];
 
 // They come from the report you made and edited most recently, not from whichever one is
 // open, so opening a colleague's report file never puts their name, footer or logo in yours.
@@ -562,10 +612,7 @@ async function deleteReport(id) {
   const raw = await idb('meta', 'get', 'report:' + id);
   if (raw) {
     try {
-      const r = JSON.parse(raw);
-      for (const bid of [...(r.photos || []).flatMap(photoBlobIds), r.settings && r.settings.logoId].filter(Boolean)) {
-        await idb('blobs', 'delete', bid);
-      }
+      for (const bid of reportBlobIds(JSON.parse(raw))) await idb('blobs', 'delete', bid);
     } catch { /* ignore a damaged entry */ }
   }
   await idb('meta', 'delete', 'report:' + id);
@@ -573,6 +620,8 @@ async function deleteReport(id) {
 }
 
 async function load() {
+  for (const id of (await idb('meta', 'get', 'trash')) || []) await idb('blobs', 'delete', id);
+  setTrash([]);
   // Sheets saved before reports existed were stored as a single 'project'.
   const legacy = await idb('meta', 'get', 'project');
   if (legacy) {
@@ -606,17 +655,20 @@ async function renderReports() {
   if (saveTimer) await flushSave();
   const list = await reportIndex();
   if (!list.some((r) => r.id === state.id)) {
-    list.unshift({ id: state.id, title: state.settings.title || 'Untitled', count: state.photos.length, updated: Date.now() });
+    list.unshift({ id: state.id, title: state.settings.title || 'Untitled', count: countPhotos(state.photos), updated: Date.now() });
   }
   $('#reportList').innerHTML = list.map((r) => `
-    <li class="report${r.id === state.id ? ' current' : ''}" data-id="${r.id}">
+    <li class="report${r.id === state.id ? ' current' : ''}" data-id="${esc(r.id)}">
       <div class="info" data-act="open">
         <div class="name">${esc(r.title || 'Untitled')}</div>
-        <div class="sub">${r.id === state.id ? 'Open now · ' : ''}${r.origin === 'imported' ? 'From a shared file · ' : ''}${r.count} photo${r.count === 1 ? '' : 's'} · edited ${esc(ago(r.updated))}</div>
+        <div class="sub">${r.id === state.id ? 'Open now · ' : ''}${r.origin === 'imported' ? 'From a shared file · ' : ''}${plural(r.count, 'photo')} · edited ${esc(ago(r.updated))}</div>
       </div>
       ${r.id === state.id ? '' : '<button class="btn small" type="button" data-act="open">Open</button>'}
       <button class="btn small danger" type="button" data-act="delete">Delete</button>
     </li>`).join('');
+  const last = await idb('meta', 'get', 'lastBackup');
+  $('#lastBackup').textContent = `Last backup: ${last ? ago(last) : 'never'}`;
+  $('#lastBackup').classList.toggle('due', list.some((r) => r.count) && !(Date.now() - last < 14 * 864e5));
 }
 async function switchTo(id) {
   if (saveTimer) await flushSave();
@@ -671,34 +723,69 @@ $('#reportList').addEventListener('click', async (e) => {
 
 // Report files: the report plus its images as data URLs, in one JSON file.
 const toDataUrl = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
-const isReportFile = (f) => /\.json$/i.test(f.name) || f.type === 'application/json';
+const isReportFile = (f) => /\.(json|photosheet)$/i.test(f.name) || f.type === 'application/json';
+
+// Give the person a file: the share sheet on phones (Mail, Messages, AirDrop, Save to Files), a download
+// elsewhere or if sharing isn't possible. False if they closed the share sheet.
+async function saveFile(file) {
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: file.name }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
+const megabytes = (file) => `${(file.size / 1048576).toFixed(1)} MB`;
 
 $('#exportReport').onclick = async () => {
   try {
     if (saveTimer) await flushSave();
     toast('Preparing file…', 0);
     const images = {};
-    for (const [id, b] of blobs) images[id] = await toDataUrl(b);
+    for (const id of reportBlobIds(state)) if (blobs.has(id)) images[id] = await toDataUrl(blobs.get(id));
     const data = {
       app: 'PhotoSheet', version: 1, saved: new Date().toISOString(),
       report: { shareId: state.shareId, settings: state.settings, photos: state.photos }, images,
     };
     const name = `${safeName(state.settings.title)}.photosheet.json`;
     const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
-    // On phones, open the share sheet (Mail, Messages, AirDrop, Save to Files); elsewhere, download.
-    if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) {
-      toast('', 1);
-      try { await navigator.share({ files: [file], title: state.settings.title || 'PhotoSheet report' }); } catch (e) { if (e.name !== 'AbortError') throw e; }
-      return;
-    }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(file);
-    a.download = name;
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    toast(`Saved ${name} (${(file.size / 1048576).toFixed(1)} MB).`, 4000);
+    if (await saveFile(file)) toast(`Saved ${name} (${megabytes(file)}).`, 4000); else hideToast();
   } catch (e) { console.error(e); toast('Could not export the report.'); }
 };
+
+async function storeImage(blob, prefix = '') {
+  const id = prefix + uid();
+  if (await idb('blobs', 'put', id, blob) === undefined) throw Object.assign(new Error("There isn't enough free space on this device for these photos."), { full: true });
+  return id;
+}
+// Store a report read from a file. Images get new ids, so it never shares them with another report.
+async function storeReport(report, { id, shareId, origin }, imageFor) {
+  const added = [];
+  const copy = async (old, prefix) => {
+    const b = old && await imageFor(old);
+    if (!b) return undefined;
+    const newId = await storeImage(b, prefix);
+    added.push(newId);
+    return newId;
+  };
+  try {
+    const photos = [];
+    for (const p of report.photos || []) {
+      if (isSection(p)) { photos.push({ id: uid(), section: String(p.section) }); continue; }
+      const newId = await copy(p.id);
+      if (newId) photos.push({ ...p, id: newId, markedId: await copy(p.markedId, 'mk-') });
+    }
+    const settings = { ...DEFAULTS, ...report.settings, logoId: (await copy(report.settings.logoId, 'logo-')) || null };
+    if (await idb('meta', 'put', 'report:' + id, JSON.stringify({ id, shareId, origin, settings, photos })) === undefined) throw new Error('Could not save the report.');
+    return { settings, photos };
+  } catch (e) {
+    for (const newId of added) await idb('blobs', 'delete', newId);
+    throw e;
+  }
+}
 
 async function importReportFile(f) {
   try {
@@ -716,31 +803,124 @@ async function importReportFile(f) {
     const shareId = replace ? data.report.shareId : (existing || !data.report.shareId ? uid() : data.report.shareId);
     let origin = 'imported';
     if (replace) { try { origin = JSON.parse(await idb('meta', 'get', 'report:' + existing.id)).origin; } catch { /* keep 'imported' */ } }
-    // Images get new ids, so the imported report never shares blobs with another one.
-    const remap = {};
-    for (const [old, url] of Object.entries(data.images || {})) {
-      const id = (old.startsWith('logo-') ? 'logo-' : '') + uid();
-      await idb('blobs', 'put', id, await (await fetch(url)).blob());
-      remap[old] = id;
-    }
-    const settings = { ...DEFAULTS, ...data.report.settings, logoId: remap[data.report.settings.logoId] || null };
-    const photos = (data.report.photos || []).filter((p) => remap[p.id])
-      .map((p) => ({ ...p, id: remap[p.id], markedId: remap[p.markedId] || undefined }));
     if (saveTimer) await flushSave();
     const id = uid();
-    await idb('meta', 'put', 'report:' + id, JSON.stringify({ id, shareId, origin, settings, photos }));
+    const images = data.images || {};
+    const { settings, photos } = await storeReport(data.report, { id, shareId, origin }, async (old) => images[old] && (await fetch(images[old])).blob());
     if (replace) await deleteReport(existing.id);
     await switchTo(id);
     await flushSave();
     $('#reports').close();
-    toast(`${replace ? 'Replaced' : 'Opened'} "${settings.title || 'Untitled'}" (${photos.length} photo${photos.length === 1 ? '' : 's'}).`, 4000);
-  } catch (err) { console.error(err); toast(`${f.name} isn't a PhotoSheet report file.`, 5000); }
+    toast(`${replace ? 'Replaced' : 'Opened'} "${settings.title || 'Untitled'}" (${plural(countPhotos(photos), 'photo')}).`, 4000);
+  } catch (err) { console.error(err); toast(err.full ? err.message : `${f.name} isn't a PhotoSheet report or backup file.`, 6000); }
 }
-$('#importInput').addEventListener('change', async (e) => {
-  const f = e.target.files[0];
-  e.target.value = '';
-  if (f) await importReportFile(f);
-});
+
+// Backup file: the tag, the header's length as 10 digits, the header (JSON), then every image back to
+// back. Images are copied as they are, so a backup of hundreds of photos never has to fit in memory.
+const BACKUP_TAG = 'PhotoSheet backup 1\n';
+
+$('#backupAll').onclick = async () => {
+  $('#reports').close();
+  try {
+    if (saveTimer) await flushSave();
+    toast('Preparing backup…', 0);
+    const reports = [], images = {}, parts = [], presets = await presetList();
+    let at = 0;
+    const add = async (id) => {
+      const b = await idb('blobs', 'get', id);
+      if (b) { images[id] = [at, b.size, b.type]; parts.push(b); at += b.size; }
+    };
+    for (const { id, updated } of await reportIndex()) {
+      let report;
+      try { report = JSON.parse(await idb('meta', 'get', 'report:' + id)); } catch { /* damaged: it can't be opened either */ }
+      if (!report) continue;
+      reports.push({ updated, report });
+      for (const bid of reportBlobIds(report)) await add(bid);
+    }
+    for (const p of presets) if (p.logoId) await add(p.logoId);
+    if (!reports.length && !presets.length) { toast('There are no reports to back up yet.'); return; }
+    const head = new Blob([JSON.stringify({ saved: Date.now(), reports, presets, images })]);
+    const file = new File([BACKUP_TAG, String(head.size).padStart(10, '0'), head, ...parts], `PhotoSheet backup ${today()}.photosheet`, { type: 'application/octet-stream' });
+    if (!(await saveFile(file))) { hideToast(); return; }
+    await idb('meta', 'put', 'lastBackup', Date.now());
+    toast(`Backed up ${plural(reports.length, 'report')} (${megabytes(file)}). Keep the file somewhere safe.`, 6000);
+  } catch (e) { console.error(e); toast('Could not make the backup.', 5000); }
+};
+
+// Adds the reports and presets that are missing here. Reports that are also here but differ are
+// replaced only if the person agrees.
+async function restoreBackup(f) {
+  $('#reports').close();
+  document.body.inert = true; // no edits while reports are being replaced
+  let done = 0, message;
+  try {
+    if (saveTimer) await flushSave();
+    toast('Reading backup…', 0);
+    const lengthAt = BACKUP_TAG.length, headAt = lengthAt + 10;
+    const start = headAt + Number(await f.slice(lengthAt, headAt).text());
+    const data = f.size >= start ? JSON.parse(await f.slice(headAt, start).text()) : null;
+    if (!data || Object.values(data.images).some(([at, size]) => start + at + size > f.size)) {
+      message = 'This backup file is incomplete. Try downloading or copying it again.';
+      return;
+    }
+    const imageFor = async (id) => {
+      const [at, size, type] = data.images[id] || [];
+      return size ? new Blob([await f.slice(start + at, start + at + size).arrayBuffer()], { type }) : null;
+    };
+    let list = await reportIndex();
+    const here = (r) => list.find((x) => x.id === r.report.id);
+    const differ = data.reports.filter((r) => here(r) && here(r).updated !== r.updated);
+    const replace = differ.length > 0 && confirm(
+      `${plural(differ.length, 'report')} in this backup ${differ.length === 1 ? 'is' : 'are'} also here, edited at a different time:\n\n`
+      + differ.slice(0, 6).map((r) => `• ${here(r).title}\n   here: ${ago(here(r).updated)}\n   backup: ${ago(r.updated)}`).join('\n')
+      + (differ.length > 6 ? `\n…and ${differ.length - 6} more` : '')
+      + `\n\nOK replaces ${differ.length === 1 ? 'it' : 'them'} with the backup version. Cancel keeps what's here. Reports that are missing here are added either way.`);
+    for (const { updated, report } of data.reports) {
+      const old = list.find((x) => x.id === report.id);
+      if (old && (old.updated === updated || !replace)) continue;
+      toast(`Restoring "${report.settings.title || 'Untitled'}"…`, 0);
+      const before = old && await idb('meta', 'get', 'report:' + old.id);
+      const shareId = !report.shareId || list.some((x) => x !== old && x.shareId === report.shareId) ? uid() : report.shareId;
+      // The new images and report are in place before the old images go, so a failure here loses nothing.
+      const { settings, photos } = await storeReport(report, { id: report.id, shareId, origin: report.origin }, imageFor);
+      const entry = { id: report.id, shareId, origin: report.origin, title: settings.title || 'Untitled', count: countPhotos(photos), updated };
+      list = old ? list.map((x) => (x === old ? entry : x)) : [...list, entry];
+      await idb('meta', 'put', 'reports', list);
+      if (before) for (const bid of reportBlobIds(JSON.parse(before))) await idb('blobs', 'delete', bid);
+      done++;
+    }
+    const presets = await presetList();
+    for (const p of data.presets) {
+      if (presets.some((x) => x.name === p.name)) continue;
+      const logo = p.logoId && await imageFor(p.logoId);
+      presets.push({ ...p, logoId: logo ? await storeImage(logo, 'logo-') : null });
+    }
+    await idb('meta', 'put', 'presets', presets);
+    const kept = differ.length && !replace ? ` Kept ${plural(differ.length, 'report')} as ${differ.length === 1 ? 'it is' : 'they are'} here.` : '';
+    message = (done ? `Restored ${plural(done, 'report')}.` : 'Every report in this backup is already here.') + kept;
+  } catch (e) {
+    console.error(e);
+    message = `${e.full ? e.message : 'Could not read all of this backup.'} ${done ? `${plural(done, 'report')} restored before it stopped.` : 'Nothing was changed.'}`;
+  } finally {
+    if (done) { // show what is stored now, even if the restore stopped partway
+      const list = await reportIndex();
+      await switchTo((list.find((r) => r.id === state.id) || list.sort((a, b) => b.updated - a.updated)[0]).id);
+    }
+    document.body.inert = false;
+    toast(message, 8000);
+  }
+}
+
+async function openFile(f) {
+  if (await f.slice(0, BACKUP_TAG.length).text() === BACKUP_TAG) await restoreBackup(f); else await importReportFile(f);
+}
+for (const id of ['importInput', 'restoreInput']) {
+  $('#' + id).addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) await openFile(f);
+  });
+}
 
 // ---------- Image import ----------
 const IMAGE_EXT = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif|tiff?)$/i;
@@ -982,27 +1162,43 @@ async function fromDrop(dt) {
 
 // ---------- Photo list ----------
 function number(i) { return (Number(state.settings.startNumber) || 0) + i; }
-const printed = () => state.photos.filter((p) => !p.exclude);
+const printed = () => state.photos.filter((p) => !isSection(p) && !p.exclude);
 // Photo number shown in the list: printed photos are numbered in order; excluded ones get none.
 function listNumbers() {
   let k = 0;
-  return state.photos.map((p) => (p.exclude ? null : number(k++)));
+  return state.photos.map((p) => (isSection(p) || p.exclude ? null : number(k++)));
 }
 const numLabel = (n) => (n === null ? 'Not in report' : `Photo ${n}`);
 
 function showCount() {
-  const n = state.photos.length, out = n - printed().length;
+  const n = countPhotos(state.photos), out = n - printed().length;
   $('#count').textContent = n ? `(${n}${out ? ` · ${out} excluded` : ''})` : '';
   $('#tabCount').textContent = n ? `(${n})` : '';
+}
+// Whether ↑ and ↓ are off for an item. A section moves past other sections, a photo past anything.
+function moveLimits(i) {
+  const others = isSection(state.photos[i]) ? isSection : () => true;
+  return [!state.photos.slice(0, i).some(others), !state.photos.slice(i + 1).some(others)];
 }
 function renderList() {
   const list = $('#list');
   const n = state.photos.length;
   const nums = listNumbers();
   showCount();
-  $('#empty').hidden = n > 0;
-  for (const id of ['sortName', 'sortDate', 'fixDates', 'clearAll']) $('#' + id).hidden = n === 0;
-  list.innerHTML = state.photos.map((p, i) => `
+  const none = countPhotos(state.photos) === 0;
+  $('#empty').hidden = !none;
+  for (const id of ['sortName', 'sortDate', 'fixDates']) $('#' + id).hidden = none;
+  $('#clearAll').hidden = n === 0;
+  list.innerHTML = state.photos.map((p, i) => (isSection(p) ? `
+    <li class="item section" data-id="${p.id}">
+      <div class="handle" title="Drag to change where this section starts" aria-hidden="true">⋮⋮</div>
+      <input type="text" data-field="section" value="${esc(p.section)}" placeholder="Section name, e.g. Level 1" aria-label="Section name">
+      <div class="meta">
+        <button class="btn icon small" type="button" data-act="up" title="Move section up, with its photos" aria-label="Move section up" ${moveLimits(i)[0] ? 'disabled' : ''}>↑</button>
+        <button class="btn icon small" type="button" data-act="down" title="Move section down, with its photos" aria-label="Move section down" ${moveLimits(i)[1] ? 'disabled' : ''}>↓</button>
+        <button class="btn icon small danger" type="button" data-act="remove" title="Remove this heading. Its photos stay." aria-label="Remove section heading">✕</button>
+      </div>
+    </li>` : `
     <li class="item${p.exclude ? ' excluded' : ''}" data-id="${p.id}">
       <div class="handle" title="Drag to reorder" aria-hidden="true">⋮⋮</div>
       <img class="thumb" src="${urlFor(shownId(p))}" alt="">
@@ -1021,19 +1217,20 @@ function renderList() {
           <input class="taken" data-field="taken" type="text" value="${esc(p.taken)}" placeholder="Date taken (not in photo)" aria-label="Date taken">
           ${!p.taken && p.dateNote ? '<button class="btn small" type="button" data-act="why" title="What the app found in this file">Why?</button>' : ''}
           <label class="incl"><input type="checkbox" data-include ${p.exclude ? '' : 'checked'}> Include in report</label>
+          <button class="btn small" type="button" data-act="section" title="Add a section heading above this photo">+ Section</button>
         </div>
       </div>
-    </li>`).join('');
+    </li>`)).join('');
 }
 
 function renumber() {
   const nums = listNumbers();
   showCount();
   document.querySelectorAll('#list .item').forEach((el, i) => {
+    [el.querySelector('[data-act=up]').disabled, el.querySelector('[data-act=down]').disabled] = moveLimits(i);
+    if (isSection(state.photos[i])) return;
     el.querySelector('.num').textContent = numLabel(nums[i]);
     el.classList.toggle('excluded', !!state.photos[i].exclude);
-    el.querySelector('[data-act=up]').disabled = i === 0;
-    el.querySelector('[data-act=down]').disabled = i === state.photos.length - 1;
   });
 }
 
@@ -1042,6 +1239,36 @@ function move(from, to) {
   const [p] = state.photos.splice(from, 1);
   state.photos.splice(to, 0, p);
   save(); schedulePreview();
+}
+
+// The list split at its section headings. The first block holds the photos before any heading.
+const blocks = () => state.photos.reduce((out, p) => { if (isSection(p)) out.push([p]); else out[out.length - 1].push(p); return out; }, [[]]);
+function moveSection(section, by) {
+  const b = blocks(), k = b.findIndex((x) => x[0] === section), to = k + by;
+  if (to < 1 || to >= b.length) return;
+  [b[k], b[to]] = [b[to], b[k]];
+  state.photos = b.flat();
+  save(); schedulePreview();
+}
+function addSection(at) {
+  const section = { id: uid(), section: '' };
+  state.photos.splice(at, 0, section);
+  save(); renderList(); schedulePreview();
+  $(`#list [data-id="${section.id}"] input`).focus();
+}
+$('#addSection').onclick = () => addSection(state.photos.length);
+
+// Take photos or section headings out of the list, with an Undo for a few seconds.
+function removeItems(gone, msg) {
+  const at = gone.map((p) => [state.photos.indexOf(p), p]);
+  state.photos = state.photos.filter((p) => !gone.includes(p));
+  save(); renderList(); schedulePreview();
+  toast(msg, 10000, () => {
+    setTrash([]);
+    for (const [i, p] of at) state.photos.splice(i, 0, p);
+    flushSave(); renderList(); schedulePreview(); hideToast();
+  });
+  setTrash(gone.flatMap(photoBlobIds));
 }
 
 async function rotate(photo) {
@@ -1069,7 +1296,12 @@ $('#list').addEventListener('click', (e) => {
   const i = state.photos.findIndex((p) => p.id === id);
   if (i < 0) return;
   const act = btn.dataset.act;
-  if (act === 'up' || act === 'down') { move(i, act === 'up' ? i - 1 : i + 1); renderList(); }
+  if (act === 'up' || act === 'down') {
+    const by = act === 'up' ? -1 : 1, p = state.photos[i];
+    if (isSection(p)) moveSection(p, by); else move(i, i + by);
+    renderList();
+  }
+  else if (act === 'section') addSection(i);
   else if (act === 'rotate') rotate(state.photos[i]);
   else if (act === 'markup') openMarkup(state.photos[i]);
   else if (act === 'why') {
@@ -1079,9 +1311,8 @@ $('#list').addEventListener('click', (e) => {
     alert(text + (navigator.clipboard ? '\n\n(Copied to the clipboard.)' : ''));
   }
   else if (act === 'remove') {
-    const [gone] = state.photos.splice(i, 1);
-    photoBlobIds(gone).forEach(dropBlob);
-    save(); renderList(); schedulePreview();
+    const p = state.photos[i];
+    removeItems([p], isSection(p) ? 'Section heading removed. Its photos are still here.' : 'Photo removed.');
   }
 });
 $('#list').addEventListener('change', (e) => {
@@ -1105,14 +1336,12 @@ if (window.Sortable) {
   });
 }
 
-$('#sortName').onclick = () => {
-  state.photos.sort((a, b) => collator.compare(a.name, b.name));
+function sortPhotos(compare) { // each section is sorted on its own
+  state.photos = blocks().flatMap((b) => (isSection(b[0]) ? [b[0], ...b.slice(1).sort(compare)] : b.sort(compare)));
   save(); renderList(); schedulePreview();
-};
-$('#sortDate').onclick = () => {
-  state.photos.sort((a, b) => (!a.taken - !b.taken) || (a.taken || '').localeCompare(b.taken || '') || collator.compare(a.name, b.name));
-  save(); renderList(); schedulePreview();
-};
+}
+$('#sortName').onclick = () => sortPhotos((a, b) => collator.compare(a.name, b.name));
+$('#sortDate').onclick = () => sortPhotos((a, b) => (!a.taken - !b.taken) || (a.taken || '').localeCompare(b.taken || '') || collator.compare(a.name, b.name));
 // Re-read "date taken" from the original files, matched to photos by file name. The copies kept in
 // the app don't carry the camera's data, so the originals are needed.
 $('#fixDatesInput').addEventListener('change', async (e) => {
@@ -1140,10 +1369,9 @@ $('#fixDatesInput').addEventListener('change', async (e) => {
 });
 
 $('#clearAll').onclick = () => {
-  if (!confirm(`Remove all ${state.photos.length} photos from this sheet?`)) return;
-  for (const p of state.photos) photoBlobIds(p).forEach(dropBlob);
-  state.photos = [];
-  save(); renderList(); schedulePreview();
+  const n = countPhotos(state.photos);
+  if (!confirm(`Remove all ${plural(n, 'photo')}${n < state.photos.length ? ' and every section heading' : ''} from this sheet?`)) return;
+  removeItems([...state.photos], n ? `${plural(n, 'photo')} removed.` : 'Section headings removed.');
 };
 
 // ---------- Sheet settings ----------
@@ -1157,6 +1385,7 @@ function fillForm() {
   });
   showLogo();
   syncThemeFields();
+  renderPresets();
 }
 function bindForm() {
   document.querySelectorAll('[data-key]').forEach((el) => {
@@ -1188,24 +1417,69 @@ $('#logoInput').addEventListener('change', async (e) => {
     const src = await decode(file);
     const { blob, w, h } = await render(src, { maxEdge: 900, type: 'image/png' });
     if (src.close) src.close();
-    if (state.settings.logoId) dropBlob(state.settings.logoId);
-    const id = 'logo-' + uid();
-    blobs.set(id, blob);
-    await idb('blobs', 'put', id, blob);
-    Object.assign(state.settings, { logoId: id, logoW: w, logoH: h });
-    save(); showLogo(); schedulePreview();
+    await setLogo(blob, w, h);
   } catch { toast('Could not read that logo image.'); }
 });
-$('#logoRemove').onclick = () => {
-  dropBlob(state.settings.logoId);
-  state.settings.logoId = null;
+$('#logoRemove').onclick = () => setLogo(null, 0, 0);
+async function setLogo(blob, w, h) {
+  if (state.settings.logoId) dropBlob(state.settings.logoId);
+  const id = blob ? 'logo-' + uid() : null;
+  if (blob) { blobs.set(id, blob); await idb('blobs', 'put', id, blob); }
+  Object.assign(state.settings, { logoId: id, logoW: w, logoH: h });
   save(); showLogo(); schedulePreview();
+}
+
+// ---------- Company presets ----------
+// Stored as meta 'presets': [{name, settings, logoId, logoW, logoH}], each with its own copy of the logo.
+// Reports copy from a preset, so changing or deleting one never alters a report.
+const PRESET = ['theme', 'accent', 'logoScale', 'footer', 'preparedBy'];
+async function presetList() { return (await idb('meta', 'get', 'presets')) || []; }
+async function renderPresets() {
+  const presets = await presetList(), current = presets.some((p) => p.name === state.settings.preset);
+  $('#preset').innerHTML = `<option value="" disabled>${presets.length ? 'Choose a preset…' : 'None saved yet'}</option>`
+    + presets.map((p) => `<option>${esc(p.name)}</option>`).join('');
+  $('#preset').value = current ? state.settings.preset : '';
+  $('#preset').disabled = !presets.length;
+  $('#presetDelete').hidden = !current;
+}
+$('#preset').onchange = async (e) => {
+  const s = state.settings, presets = await presetList();
+  const p = presets.find((x) => x.name === e.target.value);
+  const unsaved = s.logoId && !presets.some((x) => x.name === s.preset);
+  if (!p || (unsaved && !confirm(`Switch this report to "${p.name}"? Its current logo, theme, footer and "Prepared by" aren't saved as a preset, so they'll be replaced.`))) { renderPresets(); return; }
+  Object.assign(s, p.settings, { preset: p.name });
+  await setLogo(p.logoId ? await idb('blobs', 'get', p.logoId) : null, p.logoW, p.logoH);
+  fillForm();
+};
+$('#presetSave').onclick = async () => {
+  const s = state.settings, presets = await presetList();
+  const name = (prompt('Name for this preset. It saves the logo, theme, colour, footer text and "Prepared by".', s.preset || '') || '').trim();
+  if (!name) return;
+  const old = presets.find((p) => p.name === name);
+  if (old && !confirm(`Update the preset "${name}" to match this report?`)) return;
+  try {
+    const logoId = s.logoId ? await storeImage(blobs.get(s.logoId), 'logo-') : null;
+    const preset = { name, settings: Object.fromEntries(PRESET.map((k) => [k, s[k]])), logoId, logoW: s.logoW, logoH: s.logoH };
+    await idb('meta', 'put', 'presets', [...presets.filter((p) => p !== old), preset].sort((a, b) => collator.compare(a.name, b.name)));
+    if (old && old.logoId) await idb('blobs', 'delete', old.logoId);
+    s.preset = name;
+    save(); renderPresets();
+  } catch (e) { console.error(e); alert(e.message); }
+};
+$('#presetDelete').onclick = async () => {
+  const presets = await presetList(), p = presets.find((x) => x.name === state.settings.preset);
+  if (!p || !confirm(`Delete the preset "${p.name}"? Reports that use it keep their logo and header.`)) return;
+  await idb('meta', 'put', 'presets', presets.filter((x) => x !== p));
+  if (p.logoId) await idb('blobs', 'delete', p.logoId);
+  renderPresets();
 };
 
 // ---------- Page layout (shared by preview and PDF), all in mm ----------
 const FONT = { title: 15, field: 8.5, capHead: 9, cap: 8.5, foot: 8 }; // pt
 const LINE = { cap: 3.6 }; // mm
 const META = { pt: 6.5, gap: 0.6 }; // date taken / file name: small grey text under the photo's bottom-right corner
+
+const SECTION_H = 9; // mm a section heading takes above the photos
 
 function headerFields(s) {
   return [['Project', s.project], ['Location', s.location], ['Client', s.client], ['Date', s.date], ['Prepared by', s.preparedBy]]
@@ -1223,17 +1497,20 @@ function layout(s) {
   const footer = { x: M, y: H - M - footerH, w: inner, h: footerH };
   const body = { x: M, y: M + headerH + gap, w: inner, h: H - 2 * M - headerH - footerH - 2 * gap };
   const [cols, rows] = (GRIDS[s.perPage] || GRIDS[2])[land ? 'l' : 'p'];
-  const cw = (body.w - (cols - 1) * cg) / cols;
-  const ch = (body.h - (rows - 1) * rg) / rows;
-  const capH = Math.max(12, Math.min(22, ch * 0.2));
-  const cells = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const x = body.x + c * (cw + cg), y = body.y + r * (ch + rg);
-      cells.push({ img: { x, y, w: cw, h: ch - capH - 1.5 }, cap: { x, y: y + ch - capH, w: cw, h: capH } });
+  const grid = (top) => { // photo cells, leaving `top` mm free above them
+    const cw = (body.w - (cols - 1) * cg) / cols;
+    const ch = (body.h - top - (rows - 1) * rg) / rows;
+    const capH = Math.max(12, Math.min(22, ch * 0.2));
+    const cells = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = body.x + c * (cw + cg), y = body.y + top + r * (ch + rg);
+        cells.push({ img: { x, y, w: cw, h: ch - capH - 1.5 }, cap: { x, y: y + ch - capH, w: cw, h: capH } });
+      }
     }
-  }
-  return { W, H, M, header, footer, body, cells };
+    return cells;
+  };
+  return { W, H, M, header, footer, body, cells: grid(0), sectionCells: grid(SECTION_H) };
 }
 
 // ---------- Themes ----------
@@ -1436,6 +1713,14 @@ function footerOps(L, s, pageNo, total) {
   return ops;
 }
 
+// Section heading above the photos, and in the photo index (row `i` of the page).
+function sectionOps(L, s, pg) {
+  if (!pg.section) return [];
+  const { x, y, w } = L.body, color = ACCENT_THEMES.includes(s.theme) ? s.accent : '#222222';
+  return [T(x, y, w, pg.section + (pg.continued ? ' (continued)' : ''), 12, { bold: true, cls: 'pg-section' }), R(x, y + 5.8, w, 0.3, { fill: color })];
+}
+const indexSectionOps = (L, IL, section, i) => [T(L.body.x, IL.rowsTop + i * INDEX.rowH + 3.6, L.body.w, section, 9, { bold: true, cls: 'pg-section' })];
+
 function fit(box, iw, ih) {
   const k = Math.min(box.w / iw, box.h / ih);
   const w = iw * k, h = ih * k;
@@ -1483,20 +1768,34 @@ function indexLayout(L, s) {
   return { top, cols, descW, dateW, perPage, rowsTop: top + INDEX.headH };
 }
 
-// Every page in order: index pages (if included) first, then photo pages.
+// Every page in order: index pages (if included) first, then photo pages. Each section starts a new page.
 function pages() {
   const s = state.settings;
   const per = Number(s.perPage) || 2;
   const photoPages = [];
-  const photos = printed();
-  for (let i = 0; i < photos.length; i += per) photoPages.push({ kind: 'photos', photos: photos.slice(i, i + per), first: i });
+  let pg = null, section = '', k = 0;
+  for (const p of state.photos) {
+    if (isSection(p)) { section = p.section.trim(); pg = null; continue; }
+    if (p.exclude) continue;
+    if (!pg || pg.photos.length === per) photoPages.push(pg = { kind: 'photos', section, continued: !!pg, photos: [], first: k });
+    pg.photos.push(p); k++;
+  }
   if (!photoPages.length) return [{ kind: 'photos', photos: [], first: 0 }];
   if (!s.includeIndex) return photoPages;
-  const IL = indexLayout(layout(s), s);
-  const indexCount = Math.ceil(photos.length / IL.perPage);
-  const rows = photos.map((photo, i) => ({ photo, n: number(i), page: indexCount + Math.floor(i / per) + 1 }));
+  const rows = [];
+  photoPages.forEach((page, pi) => {
+    if (page.section && !page.continued) rows.push({ section: page.section });
+    page.photos.forEach((photo, i) => rows.push({ photo, n: number(page.first + i), page: pi + 1 }));
+  });
+  const { perPage } = indexLayout(layout(s), s);
   const indexPages = [];
-  for (let i = 0; i < rows.length; i += IL.perPage) indexPages.push({ kind: 'index', rows: rows.slice(i, i + IL.perPage) });
+  for (let i = 0; i < rows.length;) {
+    let end = i + perPage;
+    if (end < rows.length && rows[end - 1].section && end - i > 1) end--; // a heading never ends a page on its own
+    indexPages.push({ kind: 'index', rows: rows.slice(i, end) });
+    i = end;
+  }
+  for (const r of rows) r.page += indexPages.length;
   return [...indexPages, ...photoPages];
 }
 
@@ -1518,9 +1817,9 @@ function renderPreview() {
     if (o.t === 'logo') return `<img class="pg-logo" src="${urlFor(s.logoId)}" style="${pct(o)}" alt="">`;
     if (o.t === 'rect') {
       const mm = (v) => `${(v / L.W) * 100}cqw`;
-      return `<div class="pg-box" style="${pct(o)}${o.fill ? `background:${o.fill};` : ''}${o.stroke ? `border:${mm(o.lw || 0.3)} solid ${o.stroke};` : ''}${o.r ? `border-radius:${mm(o.r)};` : ''}"></div>`;
+      return `<div class="pg-box" style="${pct(o)}${o.fill ? `background:${esc(o.fill)};` : ''}${o.stroke ? `border:${mm(o.lw || 0.3)} solid ${esc(o.stroke)};` : ''}${o.r ? `border-radius:${mm(o.r)};` : ''}"></div>`;
     }
-    return `<div class="pg-t ${o.cls}" style="${at(o.x, o.y, o.w, fs(o.pt))}color:${o.color};font-weight:${o.bold ? 700 : 400};text-align:${o.align};">${esc(o.text)}</div>`;
+    return `<div class="pg-t ${o.cls}" style="${at(o.x, o.y, o.w, fs(o.pt))}color:${esc(o.color)};font-weight:${o.bold ? 700 : 400};text-align:${o.align};">${esc(o.text)}</div>`;
   }).join('');
   const header = () => opsHtml(headerOps(L, s));
   const footer = (pageNo) => opsHtml(footerOps(L, s, pageNo, total));
@@ -1536,20 +1835,23 @@ function renderPreview() {
     html += `<div class="pg-rule" style="${pct({ x: L.body.x, y: IL.rowsTop - 0.6, w: L.body.w, h: 0.35 })}"></div>`;
     pg.rows.forEach((r, i) => {
       const y = IL.rowsTop + i * INDEX.rowH + 1.4;
-      html += cell(c.no, y, 16, INDEX.rowPt, `<b>${r.n}</b>`);
-      html += `<div class="pg-cap" style="${pct({ x: c.desc, y, w: IL.descW, h: INDEX.rowH - 1.4 })}">`
-        + wrap(r.photo.caption, IL.descW, INDEX.rowPt, 2).map((l) => `<div class="d" style="${fs(INDEX.rowPt)}line-height:${(INDEX.line / (INDEX.rowPt * PT)).toFixed(3)};">${esc(l)}</div>`).join('')
-        + `</div>`;
-      if (s.showDate) html += cell(c.date, y, IL.dateW, INDEX.rowPt, esc(r.photo.taken || ''));
-      html += cell(c.pageRight - 14, y, 14, INDEX.rowPt, String(r.page), 'text-align:right;');
+      if (r.section) html += opsHtml(indexSectionOps(L, IL, r.section, i));
+      else {
+        html += cell(c.no, y, 16, INDEX.rowPt, `<b>${r.n}</b>`);
+        html += `<div class="pg-cap" style="${pct({ x: c.desc, y, w: IL.descW, h: INDEX.rowH - 1.4 })}">`
+          + wrap(r.photo.caption, IL.descW, INDEX.rowPt, 2).map((l) => `<div class="d" style="${fs(INDEX.rowPt)}line-height:${(INDEX.line / (INDEX.rowPt * PT)).toFixed(3)};">${esc(l)}</div>`).join('')
+          + `</div>`;
+        if (s.showDate) html += cell(c.date, y, IL.dateW, INDEX.rowPt, esc(r.photo.taken || ''));
+        html += cell(c.pageRight - 14, y, 14, INDEX.rowPt, String(r.page), 'text-align:right;');
+      }
       html += `<div class="pg-rule" style="${pct({ x: L.body.x, y: IL.rowsTop + (i + 1) * INDEX.rowH - 0.4, w: L.body.w, h: 0.15 })};background:#ccc"></div>`;
     });
     return html;
   };
 
   const photoBody = (pg) => {
-    let html = '';
-    L.cells.forEach((cell, ci) => {
+    let html = opsHtml(sectionOps(L, s, pg));
+    (pg.section ? L.sectionCells : L.cells).forEach((cell, ci) => {
       const photo = pg.photos[ci];
       if (!photo) {
         if (!pg.photos.length) html += `<div class="pg-slot" style="${pct(cell.img)}"></div>`;
@@ -1567,7 +1869,7 @@ function renderPreview() {
     return html;
   };
 
-  $('#pageCount').textContent = state.photos.length ? `(${total} page${total === 1 ? '' : 's'})` : '';
+  $('#pageCount').textContent = countPhotos(state.photos) ? `(${total} page${total === 1 ? '' : 's'})` : '';
   $('#pages').innerHTML = all.map((pg, pi) => `<div class="page" style="aspect-ratio:${L.W}/${L.H}">`
     + header() + (pg.kind === 'index' ? indexBody(pg) : photoBody(pg)) + footer(pi + 1) + '</div>').join('');
 }
@@ -1730,7 +2032,7 @@ async function pdfPhotoBytes(photo, level) {
 }
 
 async function exportPdf() {
-  if (!state.photos.length) { toast('Add some photos first.'); return; }
+  if (!countPhotos(state.photos)) { toast('Add some photos first.'); return; }
   if (!printed().length) { toast('Every photo is unticked. Tick "Include in report" on the ones to print.', 4000); return; }
   if (!window.jspdf) { toast('The PDF library did not load. Check your connection and reload.'); return; }
   const btn = $('#exportBtn');
@@ -1782,14 +2084,17 @@ async function exportPdf() {
       doc.text('Page', c.pageRight, hy, { align: 'right' });
       doc.setDrawColor(34); doc.setLineWidth(0.35);
       doc.line(L.body.x, IL.rowsTop - 0.45, L.body.x + L.body.w, IL.rowsTop - 0.45);
-      doc.setFontSize(INDEX.rowPt);
       pg.rows.forEach((r, i) => {
         const top = IL.rowsTop + i * INDEX.rowH + 1.4, y = base(top, INDEX.rowPt);
-        doc.setFont('helvetica', 'bold'); doc.text(String(r.n), c.no, y);
-        doc.setFont('helvetica', 'normal');
-        wrap(r.photo.caption, IL.descW, INDEX.rowPt, 2).forEach((l, li) => doc.text(l, c.desc, y + li * INDEX.line));
-        if (s.showDate && r.photo.taken) doc.text(clip(r.photo.taken, IL.dateW), c.date, y);
-        doc.text(String(r.page), c.pageRight, y, { align: 'right' });
+        if (r.section) drawOps(indexSectionOps(L, IL, r.section, i));
+        else {
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(INDEX.rowPt); doc.setTextColor(17);
+          doc.text(String(r.n), c.no, y);
+          doc.setFont('helvetica', 'normal');
+          wrap(r.photo.caption, IL.descW, INDEX.rowPt, 2).forEach((l, li) => doc.text(l, c.desc, y + li * INDEX.line));
+          if (s.showDate && r.photo.taken) doc.text(clip(r.photo.taken, IL.dateW), c.date, y);
+          doc.text(String(r.page), c.pageRight, y, { align: 'right' });
+        }
         const ly = IL.rowsTop + (i + 1) * INDEX.rowH - 0.33;
         doc.setDrawColor(204); doc.setLineWidth(0.15);
         doc.line(L.body.x, ly, L.body.x + L.body.w, ly);
@@ -1797,8 +2102,9 @@ async function exportPdf() {
     };
 
     const drawPhotos = async (pg) => {
+      drawOps(sectionOps(L, s, pg));
       for (let ci = 0; ci < pg.photos.length; ci++) {
-        const photo = pg.photos[ci], cell = L.cells[ci];
+        const photo = pg.photos[ci], cell = (pg.section ? L.sectionCells : L.cells)[ci];
         const r = fit(cell.img, photo.w, photo.h);
         doc.addImage(await pdfPhotoBytes(photo, s.pdfQuality), 'JPEG', r.x, r.y, r.w, r.h, shownId(photo), 'NONE');
         doc.setDrawColor(200); doc.setLineWidth(0.2); doc.rect(r.x, r.y, r.w, r.h);
@@ -1861,7 +2167,7 @@ window.addEventListener('drop', async (e) => {
   dragDepth = 0; document.body.classList.remove('dragging');
   const dropped = await fromDrop(e.dataTransfer);
   const reports = dropped.filter((x) => isReportFile(x.file || x));
-  for (const r of reports) await importReportFile(r.file || r);
+  for (const r of reports) await openFile(r.file || r);
   const rest = dropped.filter((x) => !reports.includes(x));
   if (rest.length || !reports.length) importFiles(rest);
 });
@@ -1877,6 +2183,10 @@ document.querySelectorAll('.tabs [data-tab]').forEach((tab) => {
 (async () => {
   $('#appVersion').textContent = APP_VERSION;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if ('serviceWorker' in navigator) { // sw.js keeps a copy of the app for working offline
+    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline mode is unavailable', e));
+    navigator.serviceWorker.ready.then(() => { $('#offlineState').textContent = 'Ready to work offline.'; });
+  }
   await load();
   bindForm();
   fillForm();

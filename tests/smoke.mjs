@@ -1,26 +1,29 @@
 // Smoke test: add photos, edit, reorder, check the preview, export a PDF, reload.
-// Fails on any page error. Run with `npm test`.
+// Fails on any page error. Run with `npm test`. The three parts at the bottom run side by side.
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
-import { readFile, writeFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const server = createServer(async (req, res) => {
+const serve = () => createServer(async (req, res) => {
   const rel = new URL(req.url, 'http://x').pathname;
   const file = path.join(root, decodeURIComponent(rel === '/' ? '/index.html' : rel));
   try {
     if (!file.startsWith(root)) throw new Error('outside root');
     const body = await readFile(file);
-    res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html' : 'application/octet-stream' });
+    const type = { '.html': 'text/html', '.js': 'text/javascript' }[path.extname(file)] || 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type });
     res.end(body);
   } catch { res.writeHead(404); res.end(); }
 }).listen(0);
-const url = `http://localhost:${server.address().port}/`;
+const server = serve();
+const address = (s) => `http://localhost:${s.address().port}/`;
 
 const errors = [];
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1'; // lets the test answer the service worker's requests too
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const settings = async (page, dlg, fn) => { // open a settings window, fill it in, close it
   await page.click(`[data-open=${dlg}]`);
@@ -29,24 +32,31 @@ const settings = async (page, dlg, fn) => { // open a settings window, fill it i
 };
 const check = (cond, msg) => { if (!cond) throw new Error('FAIL: ' + msg); console.log('ok -', msg); };
 
-try {
-  const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 900 } });
-  // Serve the CDN libraries from node_modules (same pinned versions), so the test needs no network.
-  const libs = {
-    'jspdf.umd.min.js': 'node_modules/jspdf/dist/jspdf.umd.min.js',
-    'Sortable.min.js': 'node_modules/sortablejs/Sortable.min.js',
-    'lite.umd.js': 'node_modules/exifr/dist/lite.umd.js',
-    'heic-to.js': 'node_modules/heic-to/dist/iife/heic-to.js',
-  };
+// Serve the CDN libraries from node_modules (same pinned versions), so the test needs no network.
+const libs = {
+  'jspdf.umd.min.js': 'node_modules/jspdf/dist/jspdf.umd.min.js',
+  'Sortable.min.js': 'node_modules/sortablejs/Sortable.min.js',
+  'lite.umd.js': 'node_modules/exifr/dist/lite.umd.js',
+  'heic-to.js': 'node_modules/heic-to/dist/iife/heic-to.js',
+};
+// Each call is a new browser with nothing stored, like a different device.
+const newDevice = async (serviceWorkers = 'block', host = server) => {
+  const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 900 }, serviceWorkers });
   await context.route(/^https:\/\/(cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net)\//, async (route) => {
     const local = libs[route.request().url().split('/').pop()];
     if (!local) return route.abort();
-    route.fulfill({ contentType: 'text/javascript', body: await readFile(path.join(root, local)) });
+    route.fulfill({ contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: await readFile(path.join(root, local)) });
   });
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(url);
+  await page.goto(address(host));
   await page.waitForFunction(() => window.jspdf && window.Sortable);
+  return page;
+};
+const fixture = (name) => path.join(root, 'tests/fixtures', name);
+
+async function basics() {
+  const page = await newDevice();
 
   // Make three test JPEGs (one landscape, one portrait, one square) in the browser.
   const images = await page.evaluate(async () => {
@@ -325,7 +335,225 @@ try {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.click('.tabs [data-tab=previewPanel]');
   check(await page.isVisible('#previewPanel') && !(await page.isVisible('#photosPanel')), 'mobile tabs');
+}
 
+async function undoSectionsPresetsBackup() {
+  // ---- Undo ----
+  const names2 = (pg) => pg.evaluate(() => state.photos.map((p) => (isSection(p) ? `[${p.section}]` : p.name)).join());
+  const stored = (pg, id) => pg.evaluate(async (i) => !!(await idb('blobs', 'get', i)), id);
+  const pc = await newDevice();
+  await pc.setInputFiles('#files', ['exif-date.jpg', 'exif-little-endian.jpg', 'xmp-date.jpg', 'edited.jpg'].map(fixture));
+  await pc.waitForFunction(() => state.photos.length === 4 && !importing);
+  const all4 = 'exif-date.jpg,exif-little-endian.jpg,xmp-date.jpg,edited.jpg';
+  await pc.fill('#list .item:nth-child(2) textarea', 'Second photo');
+  const second = await pc.evaluate(() => state.photos[1].id);
+  await pc.click('#list .item:nth-child(2) [data-act=remove]');
+  check(await names2(pc) === 'exif-date.jpg,xmp-date.jpg,edited.jpg', 'photo removed');
+  await pc.click('#toast button');
+  check(await names2(pc) === all4 && await pc.inputValue('#list .item:nth-child(2) textarea') === 'Second photo' && await stored(pc, second), 'Undo puts the photo back where it was, with its description');
+  pc.once('dialog', (d) => d.accept());
+  await pc.click('#clearAll');
+  check(await names2(pc) === '', 'remove all empties the list');
+  await pc.click('#toast button');
+  check(await names2(pc) === all4, 'Undo brings every photo back in order');
+  await pc.reload();
+  await pc.waitForFunction(() => document.querySelectorAll('#list .item').length === 4);
+  check(await pc.evaluate(() => state.photos.every((p) => blobs.has(p.id))), 'photos put back by Undo are still there after a reload');
+  await pc.click('#list .item:nth-child(2) [data-act=remove]');
+  await pc.evaluate(() => hideToast());
+  await pc.waitForTimeout(100);
+  check(!(await stored(pc, second)), 'the image is deleted once Undo is gone');
+  const last = await pc.evaluate(() => state.photos[2].id);
+  await pc.click('#list .item:nth-child(3) [data-act=remove]');
+  await pc.waitForTimeout(400);
+  await pc.reload();
+  await pc.waitForFunction(() => document.querySelectorAll('#list .item').length === 2);
+  check(!(await stored(pc, last)), 'closing the page before Undo goes away still cleans up the image');
+  await pc.setInputFiles('#files', ['exif-little-endian.jpg', 'edited.jpg'].map(fixture));
+  await pc.waitForFunction(() => state.photos.length === 4 && !importing);
+
+  // ---- Sections ----
+  await pc.click('#list .item:nth-child(1) [data-act=section]');
+  await pc.keyboard.type('Level 1');
+  await pc.click('#list .item:nth-child(4) [data-act=section]');
+  await pc.keyboard.type('Roof <b>');
+  await pc.click('#addSection');
+  await pc.keyboard.type('Empty');
+  check(await names2(pc) === '[Level 1],exif-date.jpg,xmp-date.jpg,[Roof <b>],exif-little-endian.jpg,edited.jpg,[Empty]', 'section headings added above a photo and at the end');
+  await pc.waitForTimeout(300);
+  const sections = () => pc.$$eval('#pages .page', (els) => els.map((el) => [...el.querySelectorAll('.pg-section')].map((x) => x.textContent).join('+')).join('|'));
+  check(await sections() === 'Level 1|Roof <b>', `each section starts a page with its heading, empty ones are left out (${await sections()})`);
+  await settings(pc, 'layoutDlg', async () => { await pc.selectOption('[data-key=perPage]', '1'); await pc.check('[data-key=includeIndex]'); });
+  await pc.waitForTimeout(300);
+  check(await sections() === 'Level 1+Roof <b>|Level 1|Level 1 (continued)|Roof <b>|Roof <b> (continued)', `headings show in the index and on every page of a section (${await sections()})`);
+  check(/Level 1.*2024-03-02 11:22 *2.*Roof <b>.*2024-12-31 23:59 *4/.test((await pc.textContent('#pages .page')).replace(/\s+/g, ' ')), 'index lists photos under their section with the right pages');
+  const [secPdf] = await Promise.all([pc.waitForEvent('download'), pc.click('#exportBtn')]);
+  check(((await readFile(await secPdf.path())).toString('latin1').match(/\/Type \/Page\b/g) || []).length === 5, 'pdf has the index and a page per photo');
+  await pc.click('#list .item:nth-child(4) [data-act=up]');
+  check(await names2(pc) === '[Roof <b>],exif-little-endian.jpg,edited.jpg,[Level 1],exif-date.jpg,xmp-date.jpg,[Empty]', 'a section moves with its photos');
+  await pc.click('#sortName');
+  check(await names2(pc) === '[Roof <b>],edited.jpg,exif-little-endian.jpg,[Level 1],exif-date.jpg,xmp-date.jpg,[Empty]', 'sorting stays inside each section');
+  await pc.click('#list .item:nth-child(2) [data-act=down]');
+  await pc.click('#list .item:nth-child(3) [data-act=down]');
+  check(await names2(pc) === '[Roof <b>],exif-little-endian.jpg,[Level 1],edited.jpg,exif-date.jpg,xmp-date.jpg,[Empty]', 'a photo moves into the next section');
+  const handle = async (n) => { const b = await pc.locator(`#list .item:nth-child(${n}) .handle`).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  await pc.evaluate(() => { document.querySelector('#photosPanel').scrollTop = 0; });
+  const [from, to] = [await handle(3), await handle(4)];
+  await pc.mouse.move(...from); await pc.mouse.down();
+  await pc.mouse.move(to[0], to[1], { steps: 8 }); await pc.mouse.move(to[0], to[1] + 30, { steps: 4 }); await pc.waitForTimeout(200);
+  await pc.mouse.up(); await pc.waitForTimeout(200);
+  check(await names2(pc) === '[Roof <b>],exif-little-endian.jpg,edited.jpg,[Level 1],exif-date.jpg,xmp-date.jpg,[Empty]', `dragging a heading changes where the section starts (${await names2(pc)})`);
+  await pc.click('#list .item:nth-child(7) [data-act=remove]');
+  check(await names2(pc) === '[Roof <b>],exif-little-endian.jpg,edited.jpg,[Level 1],exif-date.jpg,xmp-date.jpg' && await pc.isVisible('#toast button'), 'removing a heading keeps the photos');
+  check(await pc.evaluate(() => {
+    // Twelve sections of two photos: no index page may end with a heading.
+    const keep = state.photos;
+    state.photos = Array.from({ length: 12 }, (_, i) => [{ id: `s${i}`, section: `S${i}` }, ...[0, 1].map((k) => ({ id: `${i}-${k}`, name: 'x', caption: '', taken: '', w: 1, h: 1 }))]).flat();
+    const all = pages(), index = all.filter((p) => p.kind === 'index');
+    state.photos = keep;
+    const rows = index.flatMap((p) => p.rows);
+    return index.length === 2 && rows.length === 36 && index.every((p) => !p.rows[p.rows.length - 1].section)
+      && rows.filter((r) => r.photo).every((r) => all[r.page - 1].photos.includes(r.photo));
+  }), 'long index: right page numbers, and no heading alone at the bottom');
+
+  // ---- Company presets ----
+  check(!(await pc.locator('#presetDelete, #logoRemove, #logoSize').evaluateAll((els) => els.some((e) => getComputedStyle(e).display !== 'none'))), 'preset and logo controls are hidden until there is one');
+  const savePreset = async (name) => {
+    pc.once('dialog', (d) => d.accept(name));
+    await pc.click('#presetSave');
+    await pc.waitForFunction((n) => document.querySelector('#preset').value === n, name);
+  };
+  await settings(pc, 'projectDlg', async () => { await pc.fill('[data-key=title]', 'Tower'); await pc.fill('[data-key=preparedBy]', 'Pat'); });
+  await pc.click('[data-open=layoutDlg]');
+  await pc.setInputFiles('#logoInput', fixture('bare-exif.png'));
+  await pc.waitForFunction(() => state.settings.logoId);
+  await pc.fill('[data-key=footer]', 'Acme Inc');
+  await pc.selectOption('[data-key=theme]', 'banded');
+  await savePreset('Acme');
+  await pc.click('#logoRemove');
+  await pc.fill('[data-key=footer]', 'Beta LLC');
+  await pc.selectOption('[data-key=theme]', 'minimal');
+  await savePreset('Beta');
+  const look = () => pc.evaluate(() => [state.settings.footer, state.settings.theme, state.settings.preparedBy, !!(state.settings.logoId && blobs.has(state.settings.logoId)), state.settings.title].join());
+  await pc.selectOption('#preset', 'Acme');
+  await pc.waitForFunction(() => state.settings.logoId);
+  check(await look() === 'Acme Inc,banded,Pat,true,Tower' && await pc.inputValue('[data-key=footer]') === 'Acme Inc', 'choosing a preset switches logo, theme and footer, and leaves the job details');
+  await pc.selectOption('#preset', 'Beta');
+  await pc.waitForFunction(() => !state.settings.logoId);
+  check(await look() === 'Beta LLC,minimal,Pat,false,Tower', 'a preset without a logo clears it');
+  await pc.selectOption('#preset', 'Acme');
+  await pc.waitForFunction(() => state.settings.logoId);
+  check(await pc.evaluate(async () => { const p = (await presetList())[0]; return p.logoId !== state.settings.logoId && !!(await idb('blobs', 'get', p.logoId)); }), 'the preset keeps its own copy of the logo');
+  await pc.click('#layoutDlg [data-close]');
+
+  // ---- Back up everything, restore on another device ----
+  await pc.click('#reportsBtn');
+  await pc.waitForSelector('#reports[open]');
+  check((await pc.textContent('#lastBackup')).includes('never') && await pc.locator('#lastBackup.due').count() === 1, 'says there has been no backup');
+  await pc.click('#newReport');
+  await pc.waitForFunction(() => state.photos.length === 0);
+  check(await pc.inputValue('#preset') === 'Acme', 'a new report keeps the preset');
+  await pc.setInputFiles('#files', fixture('edited.jpg'));
+  await pc.waitForFunction(() => state.photos.length === 1 && !importing);
+  await settings(pc, 'projectDlg', () => pc.fill('[data-key=title]', 'Bridge'));
+  const toastText = (pg, part) => pg.waitForFunction((t) => document.querySelector('#toast').textContent.includes(t), part);
+  const backup = async (pg) => {
+    await pg.click('#reportsBtn');
+    const [d] = await Promise.all([pg.waitForEvent('download'), pg.click('#backupAll')]);
+    check(/^PhotoSheet backup \d{4}-\d\d-\d\d\.photosheet$/.test(d.suggestedFilename()), 'backup downloaded');
+    const f = path.join(os.tmpdir(), `backup-${Date.now()}.photosheet`);
+    await d.saveAs(f);
+    await toastText(pg, 'Backed up');
+    return f;
+  };
+  const backupFile = await backup(pc);
+  await pc.click('#reportsBtn');
+  await pc.waitForSelector('#reports[open]');
+  check(!(await pc.textContent('#lastBackup')).includes('never') && await pc.locator('#lastBackup.due').count() === 0, 'shows when the last backup was made');
+  await pc.click('#closeReports');
+
+  const phone = await newDevice();
+  const reportsOn = (pg) => pg.evaluate(async () => (await reportIndex()).map((r) => `${r.title}:${r.count}`).sort().join());
+  const images_ = (pg) => pg.evaluate(async () => { // every image each report refers to is stored, and nothing else is
+    const want = new Set((await presetList()).map((p) => p.logoId).filter(Boolean));
+    for (const r of await reportIndex()) reportBlobIds(JSON.parse(await idb('meta', 'get', 'report:' + r.id))).forEach((i) => want.add(i));
+    const db = await openDb();
+    const have = await new Promise((r) => { const q = db.transaction('blobs').objectStore('blobs').getAllKeys(); q.onsuccess = () => r(q.result); });
+    return have.length === want.size && have.every((k) => want.has(k));
+  });
+  await phone.click('#reportsBtn');
+  await phone.setInputFiles('#restoreInput', backupFile);
+  await toastText(phone, 'Restored 2 reports.');
+  check(await reportsOn(phone) === 'Bridge:1,Tower:4' && await images_(phone), 'backup restores every report with its photos on a new device');
+  check(await phone.textContent('#currentName') === 'Bridge', 'the latest report opens after restoring');
+  check(await phone.evaluate(async () => (await presetList()).map((p) => p.name).join()) === 'Acme,Beta', 'company presets are restored');
+  await phone.evaluate(async () => switchTo((await reportIndex()).find((r) => r.title === 'Tower').id));
+  check(await names2(phone) === await pc.evaluate(async () => JSON.parse(await idb('meta', 'get', 'report:' + (await reportIndex()).find((r) => r.title === 'Tower').id)).photos.map((p) => (isSection(p) ? `[${p.section}]` : p.name)).join()), 'sections survive the backup');
+  check(await phone.evaluate(async () => { const b = blobs.get(state.photos[1].id); return b.type === 'image/jpeg' && (await createImageBitmap(b)).width > 0; }), 'restored photos open');
+  await phone.setInputFiles('#restoreInput', backupFile);
+  await toastText(phone, 'already here');
+  check(await reportsOn(phone) === 'Bridge:1,Tower:4' && await images_(phone), 'restoring the same backup again changes nothing');
+
+  // Edited since the backup: Cancel keeps it, OK brings the backup version back, a full device changes nothing.
+  await phone.fill('#list .item:nth-child(2) textarea', 'Edited on the phone');
+  await phone.evaluate(() => flushSave());
+  const caption = () => phone.inputValue('#list .item:nth-child(2) textarea');
+  phone.once('dialog', (d) => { check(d.message().includes('1 report in this backup is also here') && d.message().includes('Tower'), 'asks before replacing an edited report'); d.dismiss(); });
+  await phone.setInputFiles('#restoreInput', backupFile);
+  await toastText(phone, 'Kept 1 report');
+  check(await caption() === 'Edited on the phone', 'Cancel keeps the version here');
+  await phone.evaluate(() => { window.realIdb = idb; let n = 0; window.idb = (store, op, ...rest) => (store === 'blobs' && op === 'put' && ++n > 1 ? Promise.resolve(undefined) : realIdb(store, op, ...rest)); });
+  phone.once('dialog', (d) => d.accept());
+  await phone.setInputFiles('#restoreInput', backupFile);
+  await toastText(phone, "isn't enough free space");
+  await phone.evaluate(() => { window.idb = realIdb; });
+  await phone.reload();
+  await phone.waitForFunction(() => document.querySelectorAll('#list .item').length === 6);
+  check(await caption() === 'Edited on the phone' && await images_(phone), 'running out of space leaves the report as it was, with nothing half-copied');
+  phone.once('dialog', (d) => d.accept());
+  await phone.setInputFiles('#restoreInput', backupFile);
+  await toastText(phone, 'Restored 1 report.');
+  check(await caption() === '' && await images_(phone), 'OK brings back the version in the backup');
+  const cut = path.join(os.tmpdir(), 'cut.photosheet');
+  await writeFile(cut, (await readFile(backupFile)).subarray(0, -500));
+  await phone.setInputFiles('#restoreInput', cut);
+  await toastText(phone, 'incomplete');
+  check(await reportsOn(phone) === 'Bridge:1,Tower:4', 'an incomplete backup file is refused');
+
+  // A shared report file keeps its sections too.
+  await phone.click('#reportsBtn');
+  const [shared] = await Promise.all([phone.waitForEvent('download'), phone.click('#exportReport')]);
+  await pc.evaluate(async () => { for (const r of await reportIndex()) if (r.title === 'Tower') await deleteReport(r.id); });
+  await pc.setInputFiles('#importInput', await shared.path());
+  await toastText(pc, 'Opened "Tower" (4 photos)');
+  check(await names2(pc) === await names2(phone), 'a shared report file keeps its sections');
+}
+
+// Open the app with the server and the library hosts gone.
+async function offline() {
+  const html = await readFile(path.join(root, 'index.html'), 'utf8'), worker = await readFile(path.join(root, 'sw.js'), 'utf8');
+  const cdn = [...html.matchAll(/https:\/\/(?:cdnjs|cdn)\.[^'"]+\.js/g)].map((m) => m[0]);
+  check(cdn.length === 4 && cdn.every((u) => worker.includes(`'${u}'`)), 'sw.js keeps every library the page uses');
+  await Promise.all([...worker.matchAll(/'((?:icon|manifest)[^']+)'/g)].map((m) => access(path.join(root, m[1]))));
+  const host = serve(), field = await newDevice('allow', host);
+  await field.waitForFunction(() => document.querySelector('#offlineState').textContent.includes('Ready'), null, { timeout: 30000 });
+  await field.setInputFiles('#files', fixture('exif-date.jpg'));
+  await field.waitForFunction(() => state.photos.length === 1 && !importing);
+  await field.evaluate(() => flushSave());
+  await field.context().unrouteAll();
+  await field.context().route(/^https:/, (route) => route.abort());
+  host.close(); host.closeAllConnections();
+  await field.reload();
+  await field.waitForFunction(() => window.jspdf && window.Sortable && window.exifr && document.querySelectorAll('#list .item').length === 1);
+  check(true, 'opens offline with its report');
+  await field.setInputFiles('#files', fixture('IMG_0001.HEIC'));
+  await field.waitForFunction(() => state.photos.length === 2 && !importing, null, { timeout: 60000 });
+  const [offlinePdf] = await Promise.all([field.waitForEvent('download'), field.click('#exportBtn')]);
+  check((await readFile(await offlinePdf.path())).subarray(0, 5).toString() === '%PDF-', 'adds an iPhone photo and makes a PDF offline');
+}
+
+try {
+  await Promise.all([basics(), undoSectionsPresetsBackup(), offline()]);
   check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join('; ') : ''));
 } finally {
   await browser.close();
