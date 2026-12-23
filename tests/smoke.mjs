@@ -52,6 +52,10 @@ const newDevice = async (serviceWorkers = 'block', host = server) => {
   await page.waitForFunction(() => window.jspdf && window.Sortable);
   return page;
 };
+const soon = async (fn) => { // true once fn() is, however slow the machine; false after 10 seconds
+  for (let i = 0; i < 100; i++) { if (await fn()) return true; await new Promise((r) => { setTimeout(r, 100); }); }
+  return false;
+};
 const fixture = (name) => path.join(root, 'tests/fixtures', name);
 
 async function basics() {
@@ -340,6 +344,8 @@ async function undoSectionsPresetsBackup() {
   // ---- Undo ----
   const names2 = (pg) => pg.evaluate(() => state.photos.map((p) => (isSection(p) ? `[${p.section}]` : p.name)).join());
   const stored = (pg, id) => pg.evaluate(async (i) => !!(await idb('blobs', 'get', i)), id);
+  // The report as stored: its photo count, and how many images wait for Undo to go away.
+  const onDisk = (pg, want) => soon(async () => want === await pg.evaluate(async () => `${JSON.parse(await idb('meta', 'get', 'report:' + state.id)).photos.length} photos, ${((await idb('meta', 'get', 'trash')) || []).length} waiting`));
   const pc = await newDevice();
   await pc.setInputFiles('#files', ['exif-date.jpg', 'exif-little-endian.jpg', 'xmp-date.jpg', 'edited.jpg'].map(fixture));
   await pc.waitForFunction(() => state.photos.length === 4 && !importing);
@@ -352,19 +358,18 @@ async function undoSectionsPresetsBackup() {
   check(await names2(pc) === all4 && await pc.inputValue('#list .item:nth-child(2) textarea') === 'Second photo' && await stored(pc, second), 'Undo puts the photo back where it was, with its description');
   pc.once('dialog', (d) => d.accept());
   await pc.click('#clearAll');
-  check(await names2(pc) === '', 'remove all empties the list');
+  check(await names2(pc) === '' && await onDisk(pc, '0 photos, 4 waiting'), 'remove all empties the list');
   await pc.click('#toast button');
-  check(await names2(pc) === all4, 'Undo brings every photo back in order');
+  check(await names2(pc) === all4 && await onDisk(pc, '4 photos, 0 waiting'), 'Undo brings every photo back in order');
   await pc.reload();
   await pc.waitForFunction(() => document.querySelectorAll('#list .item').length === 4);
   check(await pc.evaluate(() => state.photos.every((p) => blobs.has(p.id))), 'photos put back by Undo are still there after a reload');
   await pc.click('#list .item:nth-child(2) [data-act=remove]');
   await pc.evaluate(() => hideToast());
-  await pc.waitForTimeout(100);
-  check(!(await stored(pc, second)), 'the image is deleted once Undo is gone');
+  check(await soon(async () => !(await stored(pc, second))), 'the image is deleted once Undo is gone');
   const last = await pc.evaluate(() => state.photos[2].id);
   await pc.click('#list .item:nth-child(3) [data-act=remove]');
-  await pc.waitForTimeout(400);
+  await onDisk(pc, '2 photos, 1 waiting');
   await pc.reload();
   await pc.waitForFunction(() => document.querySelectorAll('#list .item').length === 2);
   check(!(await stored(pc, last)), 'closing the page before Undo goes away still cleans up the image');
@@ -379,12 +384,10 @@ async function undoSectionsPresetsBackup() {
   await pc.click('#addSection');
   await pc.keyboard.type('Empty');
   check(await names2(pc) === '[Level 1],exif-date.jpg,xmp-date.jpg,[Roof <b>],exif-little-endian.jpg,edited.jpg,[Empty]', 'section headings added above a photo and at the end');
-  await pc.waitForTimeout(300);
   const sections = () => pc.$$eval('#pages .page', (els) => els.map((el) => [...el.querySelectorAll('.pg-section')].map((x) => x.textContent).join('+')).join('|'));
-  check(await sections() === 'Level 1|Roof <b>', `each section starts a page with its heading, empty ones are left out (${await sections()})`);
+  check(await soon(async () => await sections() === 'Level 1|Roof <b>'), `each section starts a page with its heading, empty ones are left out (${await sections()})`);
   await settings(pc, 'layoutDlg', async () => { await pc.selectOption('[data-key=perPage]', '1'); await pc.check('[data-key=includeIndex]'); });
-  await pc.waitForTimeout(300);
-  check(await sections() === 'Level 1+Roof <b>|Level 1|Level 1 (continued)|Roof <b>|Roof <b> (continued)', `headings show in the index and on every page of a section (${await sections()})`);
+  check(await soon(async () => await sections() === 'Level 1+Roof <b>|Level 1|Level 1 (continued)|Roof <b>|Roof <b> (continued)'), `headings show in the index and on every page of a section (${await sections()})`);
   check(/Level 1.*2024-03-02 11:22 *2.*Roof <b>.*2024-12-31 23:59 *4/.test((await pc.textContent('#pages .page')).replace(/\s+/g, ' ')), 'index lists photos under their section with the right pages');
   const [secPdf] = await Promise.all([pc.waitForEvent('download'), pc.click('#exportBtn')]);
   check(((await readFile(await secPdf.path())).toString('latin1').match(/\/Type \/Page\b/g) || []).length === 5, 'pdf has the index and a page per photo');
@@ -400,8 +403,8 @@ async function undoSectionsPresetsBackup() {
   const [from, to] = [await handle(3), await handle(4)];
   await pc.mouse.move(...from); await pc.mouse.down();
   await pc.mouse.move(to[0], to[1], { steps: 8 }); await pc.mouse.move(to[0], to[1] + 30, { steps: 4 }); await pc.waitForTimeout(200);
-  await pc.mouse.up(); await pc.waitForTimeout(200);
-  check(await names2(pc) === '[Roof <b>],exif-little-endian.jpg,edited.jpg,[Level 1],exif-date.jpg,xmp-date.jpg,[Empty]', `dragging a heading changes where the section starts (${await names2(pc)})`);
+  await pc.mouse.up();
+  check(await soon(async () => await names2(pc) === '[Roof <b>],exif-little-endian.jpg,edited.jpg,[Level 1],exif-date.jpg,xmp-date.jpg,[Empty]'), `dragging a heading changes where the section starts (${await names2(pc)})`);
   await pc.click('#list .item:nth-child(7) [data-act=remove]');
   check(await names2(pc) === '[Roof <b>],exif-little-endian.jpg,edited.jpg,[Level 1],exif-date.jpg,xmp-date.jpg' && await pc.isVisible('#toast button'), 'removing a heading keeps the photos');
   check(await pc.evaluate(() => {
